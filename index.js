@@ -147,7 +147,7 @@ async function pollPlayers() {
         );
         await sendDiscordEmbed({
           title: "🟢 لاعب دخل السيرفر",
-          description: `**${playerName}** دخل عالم **${MAP_NAME}**`,
+          description: `**${playerName}**`,
           color: 0x2ecc71,
           onlineCount,
         });
@@ -162,7 +162,7 @@ async function pollPlayers() {
         );
         await sendDiscordEmbed({
           title: "🔴 لاعب خرج من السيرفر",
-          description: `**${playerName}** خرج من السيرفر`,
+          description: `**${playerName}**`,
           color: 0xe74c3c,
           onlineCount,
         });
