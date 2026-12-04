@@ -19,9 +19,10 @@ if (!RCON_PASSWORD || !WEBHOOK_URL) {
   process.exit(1);
 }
 
-let knownPlayers = new Map(); // Map<steamId, playerName>
+let knownPlayers = new Map(); // Map<playerId, playerName>
 let isFirstRun = true;
 let isPolling = false;
+let lastRawResponse = null;
 
 function parsePlayers(rawResponse) {
   const players = new Map();
@@ -34,16 +35,34 @@ function parsePlayers(rawResponse) {
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    // صيغة ARK: 0. PlayerName, 76561198000000000
-    const match = trimmed.match(/^\d+\.\s+(.+),\s*(\d+)$/);
+    // يدعم SteamID64 الرقمي ومعرّفات EOS (أرقام وحروف)
+    const match = trimmed.match(/^\d+\.\s+(.+?),\s*([^\s,]+)$/);
     if (match) {
       const playerName = match[1].trim();
-      const steamId = match[2].trim();
-      players.set(steamId, playerName);
+      const playerId = match[2].trim();
+      players.set(playerId, playerName);
     }
   }
 
   return players;
+}
+
+async function closeRconSafely(rcon) {
+  if (!rcon) return;
+  try {
+    await Promise.race([
+      rcon.end(),
+      new Promise((resolve) => setTimeout(resolve, 2_000)),
+    ]);
+  } catch (_) {
+    // تجاهل أخطاء الإغلاق إذا انقطع الاتصال مسبقاً
+  } finally {
+    try {
+      if (rcon.socket && !rcon.socket.destroyed) {
+        rcon.socket.destroy();
+      }
+    } catch (_) {}
+  }
 }
 
 async function sendDiscordEmbed({ title, description, color, onlineCount }) {
@@ -100,6 +119,14 @@ async function pollPlayers() {
 
     await rcon.connect();
     const response = await rcon.send("ListPlayers");
+    const cleanedRaw = (response || "").trim();
+
+    // طباعة الرد الخام فقط عند تغيّره لتسهيل المتابعة بدون Spam
+    if (cleanedRaw !== lastRawResponse) {
+      lastRawResponse = cleanedRaw;
+      console.log("[RCON Raw]", JSON.stringify(cleanedRaw));
+    }
+
     const currentPlayers = parsePlayers(response);
     const onlineCount = currentPlayers.size;
 
@@ -113,10 +140,10 @@ async function pollPlayers() {
     }
 
     // إشعار دخول اللاعبين الجدد
-    for (const [steamId, playerName] of currentPlayers.entries()) {
-      if (!knownPlayers.has(steamId)) {
+    for (const [playerId, playerName] of currentPlayers.entries()) {
+      if (!knownPlayers.has(playerId)) {
         console.log(
-          `[Join] ${playerName} (${steamId}) | Online: ${onlineCount}/${MAX_PLAYERS}`
+          `[Join] ${playerName} (${playerId}) | Online: ${onlineCount}/${MAX_PLAYERS}`
         );
         await sendDiscordEmbed({
           title: "🟢 لاعب دخل السيرفر",
@@ -128,10 +155,10 @@ async function pollPlayers() {
     }
 
     // إشعار خروج اللاعبين المغادرين
-    for (const [steamId, playerName] of knownPlayers.entries()) {
-      if (!currentPlayers.has(steamId)) {
+    for (const [playerId, playerName] of knownPlayers.entries()) {
+      if (!currentPlayers.has(playerId)) {
         console.log(
-          `[Leave] ${playerName} (${steamId}) | Online: ${onlineCount}/${MAX_PLAYERS}`
+          `[Leave] ${playerName} (${playerId}) | Online: ${onlineCount}/${MAX_PLAYERS}`
         );
         await sendDiscordEmbed({
           title: "🔴 لاعب خرج من السيرفر",
@@ -146,13 +173,7 @@ async function pollPlayers() {
   } catch (err) {
     console.error("[RCON Poll Error]", err.message || err);
   } finally {
-    if (rcon) {
-      try {
-        await rcon.end();
-      } catch (_) {
-        // تجاهل أخطاء الإغلاق إذا انقطع الاتصال مسبقاً
-      }
-    }
+    await closeRconSafely(rcon);
     isPolling = false;
   }
 }
